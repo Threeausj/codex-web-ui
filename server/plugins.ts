@@ -13,6 +13,23 @@ export function pluginInventoryReader(host: Host, options: BridgeOptions = {}, c
   return `import os,json,base64,pathlib,subprocess,shlex,re
 p=json.loads(base64.b64decode('${config}'))
 def text(value,limit): return value[:limit] if isinstance(value,str) else ''
+icon_formats={'.png':'png','.jpg':'jpeg','.jpeg':'jpeg','.webp':'webp','.svg':'svg+xml'}
+def read_icon(root,interface,budget):
+ if root is None or budget<=0: return None,0
+ limit=min(65536,budget)
+ for field in ('composerIcon','logo'):
+  name=interface.get(field)
+  if not isinstance(name,str): continue
+  try:
+   asset=(root/name).resolve()
+   media=icon_formats.get(asset.suffix.lower())
+   if not media or root not in asset.parents or not asset.is_file() or asset.stat().st_size>limit: continue
+   with asset.open('rb') as file:
+    data=file.read(limit+1)
+   if 0<len(data)<=limit:
+    return 'data:image/'+media+';base64,'+base64.b64encode(data).decode(),len(data)
+  except (OSError,ValueError,RuntimeError): pass
+ return None,0
 try:
  args=[p['executable'],'plugin','list','--json']
  if p['remote'] and os.name!='nt':
@@ -26,7 +43,7 @@ try:
   if not isinstance(row,dict) or row.get('installed') is not True: continue
   identity=row.get('pluginId'); name=row.get('name')
   if not isinstance(identity,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}@[A-Za-z0-9][A-Za-z0-9._-]{0,127}',identity) or identity in seen or not isinstance(name,str): continue
-  seen.add(identity); manifest={}; icon=None; root=None
+  seen.add(identity); manifest={}; root=None
   source=row.get('source'); source=source if isinstance(source,dict) else {}; location=row.get('installedPath') or source.get('path')
   if isinstance(location,str) and os.path.isabs(location):
    try:
@@ -38,13 +55,8 @@ try:
   interface=manifest.get('interface'); interface=interface if isinstance(interface,dict) else {}
   # Internal runtime packages without an interface are not composer choices.
   if not interface and name in ('unified-computer-use','codex-app-tools'): continue
-  if root is not None and isinstance(interface.get('composerIcon'),str) and budget>0:
-   try:
-    asset=(root/interface['composerIcon']).resolve()
-    if root in asset.parents and asset.suffix.lower() in ('.png','.jpg','.jpeg','.webp') and asset.stat().st_size<=32768:
-     data=asset.read_bytes(); budget-=len(data)
-     if budget>=0: icon='data:image/'+('jpeg' if asset.suffix.lower() in ('.jpg','.jpeg') else asset.suffix[1:].lower())+';base64,'+base64.b64encode(data).decode()
-   except (OSError,ValueError,TypeError): pass
+  icon,icon_bytes=read_icon(root,interface,budget)
+  budget-=icon_bytes
   entry={'id':identity,'name':text(name,160),'displayName':text(interface.get('displayName') or name,160),'description':text(interface.get('shortDescription') or manifest.get('description'),1000),'enabled':row.get('enabled') is True}
   if icon: entry['icon']=icon
   color=interface.get('brandColor')

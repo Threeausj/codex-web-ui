@@ -203,7 +203,8 @@ const files = computed(() => pickerFiles.value.slice(0, 12).map((file: any) => (
 const matchingPlugins = computed(() => mentionedPlugins(props.state.plugins || [], props.state.skills || [])
   .filter(plugin => `${plugin.displayName} ${plugin.name} ${plugin.description}`.toLowerCase().includes(query.value.toLowerCase()))
   .map(plugin => ({ kind: 'plugin', id: `plugin:${plugin.id}`, name: plugin.displayName, description: plugin.enabled ? plugin.description : '此插件已在当前主机禁用',
-    icon: 'Package', image: plugin.icon, disabled: !plugin.enabled, path: `plugin://${plugin.id}` })));
+    icon: plugin.id === 'computer-use@openai-bundled' ? 'Monitor' : 'Package',
+    image: plugin.icon, disabled: !plugin.enabled, path: `plugin://${plugin.id}` })));
 const matchingApps = computed(() => (props.state.apps || []).filter((app: any) => validAppId(app.id) &&
   `${app.name} ${app.id} ${app.description || ''}`.toLowerCase().includes(query.value.toLowerCase()))
   .map((app: any) => ({ kind: 'app', id: `app:${app.id}`, name: app.name, description: !app.isAccessible ? '此应用尚未连接或当前账户无权使用' : app.isEnabled === false ? '此应用已在当前主机禁用' : app.description,
@@ -959,7 +960,10 @@ defineExpose({ focus: focusInput, getDraft: () => draft.value, setDraft, addCont
         @mousedown.prevent
         @click="pick(result)"
       >
-        <img v-if="result.image" :src="result.image" class="picker-integration-icon" alt="" />
+        <span v-if="result.kind === 'plugin'" class="picker-plugin-icon">
+          <img v-if="result.image" :key="result.image" :src="result.image" alt="" @error="($event.currentTarget as HTMLImageElement).hidden = true" />
+          <Icon :name="result.icon" :size="17" />
+        </span>
         <Icon v-else
           :name="result.kind === 'file' ? 'FileText' : result.icon"
           :size="17"
@@ -1389,7 +1393,9 @@ defineExpose({ focus: focusInput, getDraft: () => draft.value, setDraft, addCont
   .picker-close { width: 36px; height: 36px; }
 }
 .picker-kind { flex: 0 0 auto; font-size: 10px; color: var(--muted); }
-.picker-integration-icon { flex: 0 0 auto; width: 20px; height: 20px; object-fit: contain; }
+.picker-plugin-icon { display: grid; place-items: center; flex: 0 0 20px; width: 20px; height: 20px; }
+.picker-plugin-icon img { width: 100%; height: 100%; object-fit: contain; }
+.picker-plugin-icon img:not([hidden]) + :deep(svg) { display: none; }
 .picker-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; font-size: 11px; color: var(--muted); }
 .picker-error, .composer-mode-error { color: var(--danger); }
 .composer-mode-error { padding-bottom: 9px; font-size: 12px; }

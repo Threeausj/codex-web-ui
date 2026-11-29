@@ -4,7 +4,8 @@ import { isAbsoluteHostPath, isWindowsHostPath, joinHostPath } from '../../share
 import { isImagePath, isMarkdownPath, officeFileKind, previewFilePath } from './file-preview';
 import { conversationFileCitation, conversationFileLocation } from './conversation-file-citation';
 import { safeConversationImageSource } from './conversation-image-viewer';
-import { clearConversationMathCache, createConversationMarkdownParser, plainMessageMath } from './conversation-math';
+import { clearConversationMathCache, createConversationMarkdownParser, escapeMathText, plainMessageMath } from './conversation-math';
+import { integrationMentions } from './plugin-mentions';
 import { visualizationBlock, type ConversationVisualization } from './conversation-visualization';
 import { mermaidSource } from './markdown-mermaid';
 
@@ -101,12 +102,14 @@ function cached(key: string, render: () => string) {
 export function conversationMarkdown(text: string, hostId = 'local', cwd = '') {
   return cached(JSON.stringify(['document', hostId, cwd, text]), () => sanitizeMarkdown(marked.parse(text, { async: false }) as string, hostId, cwd));
 }
-/** User messages stay plain text except for complete, valid math. The generated
- * KaTeX/MathML is sanitized with the same policy as conversation Markdown. */
-export function userMessageMath(text: string): string | null {
-  if (!/[\$\\]/.test(text)) return null;
-  const html = plainMessageMath(text);
-  return html === null ? null : cached(JSON.stringify(['user-math', text]), () => sanitizeMarkdown(html, 'local', ''));
+/** User messages stay plain text apart from math and explicit integration links. */
+export function userMessageMarkup(text: string): string | null {
+  const mentions = [...integrationMentions(text)].map(({ start, end, name }) => ({
+    start, end, html: `<span class="user-integration-mention">@${escapeMathText(name)}</span>`,
+  }));
+  if (!mentions.length && !/[\$\\]/.test(text)) return null;
+  const html = plainMessageMath(text, mentions);
+  return html === null ? null : cached(JSON.stringify(['user-markup', text]), () => sanitizeMarkdown(html, 'local', ''));
 }
 
 /** Stable parsed blocks keep completed paragraph DOM intact during streaming.

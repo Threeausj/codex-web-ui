@@ -161,13 +161,25 @@ function literalCodeEnd(text: string, index: number): number | null {
   return text.length;
 }
 
-/** User bubbles retain every non-math character and whitespace; this does not
- * interpret Markdown or HTML. Null preserves the ordinary plain-text path. */
-export function plainMessageMath(text: string): string | null {
+type InlineReplacement = { start: number; end: number; html: string };
+
+/** Render math and pre-parsed inline spans, preserving the remaining text and
+ * whitespace. Replacements are ordered by their offsets in the original text. */
+export function plainMessageMath(text: string, replacements: readonly InlineReplacement[] = []): string | null {
   let html = '', literalStart = 0, rendered = false;
+  let nextReplacement = 0;
   for (let index = 0; index < text.length;) {
     const codeEnd = literalCodeEnd(text, index);
     if (codeEnd !== null) { index = codeEnd; continue; }
+    while (replacements[nextReplacement] && replacements[nextReplacement]!.start < index) nextReplacement++;
+    const replacement = replacements[nextReplacement];
+    if (replacement?.start === index) {
+      html += escapeMathText(text.slice(literalStart, index)) + replacement.html;
+      index = literalStart = replacement.end;
+      rendered = true;
+      nextReplacement++;
+      continue;
+    }
     const math = (text[index] === '$' || text[index] === '\\') ? conversationMathAt(text, index) : null;
     if (!math) { index++; continue; }
     const formulaHtml = renderConversationMath(math);
