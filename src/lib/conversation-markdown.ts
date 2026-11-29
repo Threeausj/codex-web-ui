@@ -1,13 +1,15 @@
 import DOMPurify from 'dompurify';
 import type { TokenizerAndRendererExtension } from 'marked';
 import { isAbsoluteHostPath, isWindowsHostPath, joinHostPath } from '../../shared/host-path';
-import { fileLinkLocation, isImagePath, isMarkdownPath, officeFileKind, previewFilePath } from './file-preview';
+import { isImagePath, isMarkdownPath, officeFileKind, previewFilePath } from './file-preview';
+import { conversationFileCitation, conversationFileLocation } from './conversation-file-citation';
 import { safeConversationImageSource } from './conversation-image-viewer';
-import { clearConversationMathCache, createConversationMarkdownParser, plainMessageMath } from './conversation-math';
+import { clearConversationMathCache, createConversationMarkdownParser, escapeMathText, plainMessageMath } from './conversation-math';
+import { integrationMentions } from './plugin-mentions';
 import { visualizationBlock, type ConversationVisualization } from './conversation-visualization';
 import { mermaidSource } from './markdown-mermaid';
 
-const marked = createConversationMarkdownParser();
+const marked = createConversationMarkdownParser().use({ extensions: [conversationFileCitation] });
 const responseAnnotationReference: TokenizerAndRendererExtension = {
   name: 'responseAnnotationReference',
   level: 'inline',
@@ -20,18 +22,17 @@ const responseAnnotationReference: TokenizerAndRendererExtension = {
     return `<span class="response-annotation-reference" data-selection-ignore="true">引用 ${token.index}</span>`;
   },
 };
-const assistantMarkdown = createConversationMarkdownParser().use({ extensions: [visualizationBlock, responseAnnotationReference] });
+const assistantMarkdown = createConversationMarkdownParser().use({ extensions: [visualizationBlock, responseAnnotationReference, conversationFileCitation] });
 
 function decorateFileLink(anchor: HTMLAnchorElement) {
-  const href = anchor.getAttribute('href') || '';
-  const location = fileLinkLocation(href === '#' ? anchor.dataset.filePath || href : href);
+  const location = conversationFileLocation(anchor);
   if (!location) return;
   const path = location.path;
   const office = officeFileKind(path);
   const kind = /\.pdf$/i.test(path) ? 'pdf'
     : /\.(?:zip|7z|rar|tar|gz|bz2|xz|tgz)$/i.test(path) ? 'archive'
     : office === 'xlsx' || office === 'xls' || /\.csv$/i.test(path) ? 'spreadsheet'
-    : office || isMarkdownPath(path) || /\.(?:txt|rtf|html?)$/i.test(path) ? 'document'
+    : office || anchor.hasAttribute('data-conversation-citation') || isMarkdownPath(path) || /\.(?:txt|rtf|html?)$/i.test(path) ? 'document'
     : null;
   if (kind) anchor.dataset.conversationFile = kind;
 }
@@ -101,12 +102,14 @@ function cached(key: string, render: () => string) {
 export function conversationMarkdown(text: string, hostId = 'local', cwd = '') {
   return cached(JSON.stringify(['document', hostId, cwd, text]), () => sanitizeMarkdown(marked.parse(text, { async: false }) as string, hostId, cwd));
 }
-/** User messages stay plain text except for complete, valid math. The generated
- * KaTeX/MathML is sanitized with the same policy as conversation Markdown. */
-export function userMessageMath(text: string): string | null {
-  if (!/[\$\\]/.test(text)) return null;
-  const html = plainMessageMath(text);
-  return html === null ? null : cached(JSON.stringify(['user-math', text]), () => sanitizeMarkdown(html, 'local', ''));
+/** User messages stay plain text apart from math and explicit integration links. */
+export function userMessageMarkup(text: string): string | null {
+  const mentions = [...integrationMentions(text)].map(({ start, end, name }) => ({
+    start, end, html: `<span class="user-integration-mention">@${escapeMathText(name)}</span>`,
+  }));
+  if (!mentions.length && !/[\$\\]/.test(text)) return null;
+  const html = plainMessageMath(text, mentions);
+  return html === null ? null : cached(JSON.stringify(['user-markup', text]), () => sanitizeMarkdown(html, 'local', ''));
 }
 
 /** Stable parsed blocks keep completed paragraph DOM intact during streaming.
