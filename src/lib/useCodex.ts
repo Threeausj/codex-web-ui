@@ -32,7 +32,7 @@ import { editableMessage, editedMessageInput, type MessageEditAttachment } from 
 import { mergeAcceptedTurnItems, mergeTurnSnapshot, settleInterruptedTurnItems, writerConflict } from "./thread-sync";
 import { interruptConflictCandidate } from './turn-interrupt';
 import { steerWithConfirmedTurn } from './turn-steer';
-import { explicitWebPermissionSelection, resolveResumePermissionOverrides, restoreRuntimePermissionPolicy, captureForkPermissionInheritance, resolveForkPermissionInheritance, permissionDefaultsFingerprint, type ForkPermissionInheritance, type RuntimePermissionPolicy } from './resume-permissions';
+import { explicitWebPermissionSelection, resolveResumePermissionOverrides, restoreRuntimePermissionPolicy, captureForkPermissionInheritance, resolveForkPermissionInheritance, permissionDefaultsFingerprint, type ForkPermissionInheritance, type RuntimePermissionPolicy, type RuntimePermissionResponse } from './resume-permissions';
 import { ConversationCache, ConversationMemoryCache, conversationSessionScope, type ConversationSnapshot } from "./conversation-cache";
 import { revokeDevicePush } from "./pwa";
 import { useMessageQueue } from "./message-queue";
@@ -139,6 +139,7 @@ const state = reactive({
   threadReleased: false,
   switchingHost: false,
   runtimePolicy: null as RuntimePermissionPolicy | null,
+  confirmedThreadPermissions: null as { key: string; value: RuntimePermissionResponse } | null,
   items: [] as DisplayItem[],
   turns: [] as any[],
   moreTurns: false,
@@ -404,6 +405,27 @@ function sideChatRpc(hostId: string, method: Method, params: any) {
   return rpc(method, params, 45000, { silentError: true });
 }
 function runtimeIdentity() { return { authenticationGeneration, engineId }; }
+function permissionSnapshotKey(threadId: string) {
+  return JSON.stringify([authenticationGeneration, state.hostId, engineId, threadId]);
+}
+function currentThreadPermissions() {
+  const threadId = state.activeThread?.id;
+  const snapshot = state.confirmedThreadPermissions;
+  return threadId && state.connected && state.threadReady && !state.threadReleased && !state.runtimePaused &&
+    !state.threadConflict && snapshot?.key === permissionSnapshotKey(threadId) ? snapshot.value : null;
+}
+function confirmThreadPermissions(threadId: string, response: RuntimePermissionResponse) {
+  if (state.activeThread?.id !== threadId || (!response.sandbox && response.approvalPolicy == null)) return;
+  const key = permissionSnapshotKey(threadId);
+  const previous = state.confirmedThreadPermissions;
+  const value = previous?.key === key ? previous.value : {};
+  state.confirmedThreadPermissions = { key, value: {
+    sandbox: response.sandbox ?? value.sandbox,
+    approvalPolicy: response.approvalPolicy ?? value.approvalPolicy,
+    activePermissionProfile: response.activePermissionProfile === undefined ? value.activePermissionProfile : response.activePermissionProfile,
+    approvalsReviewer: response.approvalsReviewer === undefined ? value.approvalsReviewer : response.approvalsReviewer,
+  } };
+}
 let metadataReconnectChoices: { authentication: number; hostId: string; hostGeneration: number; threadId: string | null; observedEngine?: string } | null = null;
 function preserveMetadataChoices() {
   const selection = metadataReconnectChoices;
@@ -1930,12 +1952,18 @@ function receiveThreadChange(change: any) {
       state.serviceTier = state.nativeServiceTier;
       state.serviceTierScope = serviceTierScope(state);
     }
-    if (request.sandboxPolicy || request.approvalPolicy !== undefined) state.permissionChangePending = state.busy;
+    if (request.sandboxPolicy || request.approvalPolicy !== undefined) {
+      confirmThreadPermissions(threadId, { sandbox: request.sandboxPolicy, approvalPolicy: request.approvalPolicy,
+        activePermissionProfile: request.sandboxPolicy ? null : undefined });
+      state.permissionChangePending = state.busy;
+    }
     return;
   }
   if (method === 'turn/start') {
     const turn = result.turn;
     if (!turn?.id || discardedTurns.has(turn.id)) return;
+    confirmThreadPermissions(threadId, { sandbox: request.sandboxPolicy, approvalPolicy: request.approvalPolicy,
+      activePermissionProfile: request.sandboxPolicy ? null : undefined });
     hydrateTurnItems(threadId, turn, { ...request, placement: 'start' });
     updateTurn(threadId, turn);
     noteContentActivity(threadId, turn);
@@ -2003,6 +2031,7 @@ function receive(message: any) {
     if (typeof p.engineId === 'string') {
       if (engineId !== p.engineId) {
         if (changedEngine) {
+          state.confirmedThreadPermissions = null;
           // A newer observed engine owns this protection even when an older
           // engine's delayed refresh has not started or settled yet. Explicit
           // reconnects keep their own marker until their full recovery ends.
@@ -2152,6 +2181,11 @@ function receive(message: any) {
     return;
   }
   if (method === "thread/started") updateThread(p.thread);
+  if (method === 'thread/settings/updated' && p.threadSettings) {
+    const settings = p.threadSettings;
+    confirmThreadPermissions(p.threadId, { sandbox: settings.sandboxPolicy, approvalPolicy: settings.approvalPolicy,
+      activePermissionProfile: settings.activePermissionProfile, approvalsReviewer: settings.approvalsReviewer });
+  }
   if (method === "thread/project/updated" &&
       (p.projectId === null || typeof p.projectId === 'string')) {
     applyThreadProject(state.hostId, p.threadId, p.projectId);
@@ -3214,6 +3248,7 @@ async function selectThreadOnce(id: string, options: { preserveWriter?: boolean 
     const page = initialPage;
     if (!current()) return;
     if (!result.thread?.id) throw new Error('无法恢复此对话，请同步后重试。');
+    confirmThreadPermissions(id, result);
     const depthValue = Number(browserStorage.session.getItem(`codex.historyDepth.${hostId}.${id}`));
     const requestedTurns = Math.max(30, state.turns.length,
       (Number.isFinite(depthValue) ? Math.max(1, Math.min(1000, depthValue)) : 1) * 30);
@@ -3863,6 +3898,7 @@ async function send(text: string, editedInput?: any[], selectionContexts: Conver
         moveAttachmentDraft(submittedAttachmentScope, nextAttachmentScope, hostId);
         submittedAttachmentScope = nextAttachmentScope;
         state.activeThread = state.threads.find(thread => thread.id === id) ?? result.thread;
+        confirmThreadPermissions(id!, result);
         state.items = itemCache.get(id!) ?? [];
         rememberThread(id!);
       }
@@ -3935,6 +3971,7 @@ async function send(text: string, editedInput?: any[], selectionContexts: Conver
     } else {
       const revision = turnRevisions.get(id!) ?? 0;
       const itemRevision = itemEventSequence;
+      const turnEngine = engineId;
       threadBusy.set(id!, true);
       if (state.activeThread?.id === id) state.busy = true;
       const result = await rpc("turn/start", {
@@ -3956,6 +3993,8 @@ async function send(text: string, editedInput?: any[], selectionContexts: Conver
         const selected = permissionSelections.get(key);
         if ((!selected && state.activePermissionProfileId === permissionProfileId && state.permission === permission) ||
             selected?.mode === permission && selected.profileId === permissionProfileId) pendingPermissionSelections.delete(key);
+        if (!nativePermission && generation === selectionGeneration && hostId === state.hostId && turnEngine === engineId)
+          confirmThreadPermissions(id!, { sandbox: policy, approvalPolicy: approval, activePermissionProfile: null });
       }
       if (hostId === state.hostId)
         projectAcceptedThreadPreview(id!, [
@@ -4677,6 +4716,7 @@ async function startWorkflowThread() {
     throw new Error('工作区已切换，原主机的新会话已创建；请返回原主机确认。');
   updateThread(result.thread);
   state.activeThread = result.thread;
+  confirmThreadPermissions(result.thread.id, result);
   state.items = currentItems(result.thread.id);
   state.threadReady = true;
   permissionSelections.set(recencyKey(hostId, result.thread.id), { mode: state.permission, profileId: state.activePermissionProfileId });
@@ -5151,6 +5191,7 @@ async function setHost(id: string, options: { threadId?: string; projectPath?: s
   state.mcpServers = [];
   state.integrationErrors = [];
   state.rateLimits = null;
+  state.confirmedThreadPermissions = null;
   state.nativeServiceTier = null;
   state.searchResults = [];
   state.permission = "workspace-write";
@@ -6673,6 +6714,7 @@ export function useCodex() {
   }, state);
   return {
     ...settingsApi,
+    currentThreadPermissions,
     reconnectRuntime,
     restartDaemonRuntime: (hostId = state.hostId) => reconnectRuntime(hostId, true),
     messageQueue,

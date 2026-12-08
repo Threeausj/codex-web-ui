@@ -6,7 +6,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { color as oneDarkColor, oneDarkHighlightStyle, oneDarkTheme } from '@codemirror/theme-one-dark';
-const props = defineProps<{ modelValue: string; path: string; readonly?: boolean; allowQuestion?: boolean; line?: number }>();
+const props = defineProps<{ modelValue: string; path: string; readonly?: boolean; allowQuestion?: boolean; line?: number; endLine?: number }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string]; save: [];
   selection: [value: { text: string; startLine: number; endLine: number }, action: 'add' | 'ask'];
@@ -46,10 +46,12 @@ async function loadLanguage() {
   if (view && generation === languageGeneration) view.dispatch({ effects: language.reconfigure(support || []) });
 }
 function selected(action: 'add' | 'ask') { if (selection.value) emit('selection', { ...selection.value }, action); }
-function focusLine(line: number) {
+function focusLine(line: number, endLine = line) {
   if (!view) return;
-  const target = view.state.doc.line(Math.max(1, Math.min(Math.floor(line), view.state.doc.lines)));
-  view.dispatch({ selection: { anchor: target.from, head: target.to }, effects: EditorView.scrollIntoView(target.from, { y: 'center' }) });
+  const doc = view.state.doc;
+  const start = doc.line(Math.max(1, Math.min(Math.floor(line), doc.lines)));
+  const end = doc.line(Math.max(start.number, Math.min(Math.floor(endLine), doc.lines)));
+  view.dispatch({ selection: { anchor: start.from, head: end.to }, effects: EditorView.scrollIntoView(start.from, { y: 'center' }) });
   view.focus();
 }
 onMounted(() => {
@@ -67,14 +69,14 @@ onMounted(() => {
     }),
   ] }) });
   void loadLanguage();
-  if (props.line) focusLine(props.line);
+  if (props.line) focusLine(props.line, props.endLine);
   observer = new MutationObserver(() => view?.dispatch({ effects: theme.reconfigure(dark() ? darkTheme : []) }));
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 });
 watch(() => props.modelValue, value => {
   if (view && value !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
 });
-watch(() => props.line, value => { if (value) focusLine(value); });
+watch(() => [props.line, props.endLine] as const, ([line, endLine]) => { if (line) focusLine(line, endLine); });
 watch(() => props.path, () => void loadLanguage());
 watch(() => props.readonly, value => { view?.dispatch({ effects: editable.reconfigure([EditorState.readOnly.of(!!value), EditorView.editable.of(!value)]) }); view?.contentDOM.setAttribute('aria-readonly', String(!!value)); });
 onBeforeUnmount(() => { ++languageGeneration; observer?.disconnect(); view?.destroy(); view = undefined; });

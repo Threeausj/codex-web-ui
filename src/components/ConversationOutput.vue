@@ -39,7 +39,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   fork: [turnId?: string];
-  openFile: [path: string, line?: number];
+  openFile: [path: string, line?: number, endLine?: number];
   error: [message: string];
   editSessionActive: [active: boolean];
   retainTurns: [value: { hostId?: string; threadId?: string; turnIds: string[] }];
@@ -252,7 +252,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
     <ChatItem v-if="row.kind === 'item'" v-bind="itemBindings(row)"
       :class="{ 'virtual-activity-item': row.activity, 'virtual-nested-item': row.nested, 'timeline-output': row.output,
         'prompt-before-activity': row.item?.type === 'userMessage' && rows[index + 1]?.kind === 'turn' && rows[index + 1]?.turnId === row.turnId }"
-      @fork="emit('fork', $event)" @open-file="(path, line) => emit('openFile', path, line)" @error="emit('error', $event)" />
+      @fork="emit('fork', $event)" @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)" @error="emit('error', $event)" />
     <button v-else-if="row.kind === 'turn'" type="button" class="virtual-turn-toggle"
       :aria-label="row.running ? '工作过程（运行中）' : '工作过程与用时'" :aria-expanded="row.expanded" @click="toggleVirtualTurn(row)">
       <span v-if="row.running" class="thinking-dot"></span><span>{{ row.label }}</span><Icon name="ChevronRight" :size="14" :class="{ 'virtual-expanded': row.expanded }" />
@@ -289,7 +289,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
       :upload-edit="uploadEdit"
       :remove-edit-attachment="removeEditAttachment"
       @fork="emit('fork', $event)"
-      @open-file="(path, line) => emit('openFile', path, line)"
+      @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)"
       @error="emit('error', $event)"
     />
     <section v-else class="conversation-turn" :data-turn-id="block.id">
@@ -312,7 +312,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
         :upload-edit="uploadEdit"
         :remove-edit-attachment="removeEditAttachment"
         @fork="emit('fork', $event)"
-        @open-file="(path, line) => emit('openFile', path, line)"
+        @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)"
         @error="emit('error', $event)"
       />
       <component
@@ -355,7 +355,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
               :items="entry.items"
               :load-tool-output="loadToolOutput"
               :busy="running(block)"
-              @open-file="(path, line) => emit('openFile', path, line)"
+              @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)"
               @error="emit('error', $event)"
             />
             <ChatItem
@@ -367,7 +367,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
               :busy="running(block)"
               :can-fork="!hideFork && !forkDisabled && entry.item.type === 'agentMessage' && block.answers.some(item => item.id === entry.id) && !editing && !!entry.item.turnId"
               @fork="emit('fork', $event)"
-              @open-file="(path, line) => emit('openFile', path, line)"
+              @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)"
               @error="emit('error', $event)"
             />
           </template>
@@ -384,7 +384,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
         :busy="running(block)"
         :can-fork="!hideFork && !forkDisabled && item.type === 'agentMessage' && !editing && !!item.turnId"
         @fork="emit('fork', $event)"
-        @open-file="(path, line) => emit('openFile', path, line)"
+        @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)"
         @error="emit('error', $event)"
       />
       </template>
@@ -408,7 +408,7 @@ onBeforeUnmount(() => emit('retainTurns', { hostId: retainedHostId, threadId: re
     :save-edit="saveEdit"
     :upload-edit="uploadEdit"
     :remove-edit-attachment="removeEditAttachment"
-    @open-file="(path, line) => emit('openFile', path, line)"
+    @open-file="(path, line, endLine) => emit('openFile', path, line, endLine)"
     @error="emit('error', $event)"
   />
   <div

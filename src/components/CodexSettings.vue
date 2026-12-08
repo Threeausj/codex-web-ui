@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import CodexMemorySettings from "./CodexMemorySettings.vue";
 import { copyText } from "../lib/copy-text";
+import type { ReasoningSummary } from "../../shared/protocol/ReasoningSummary";
 
 const props = defineProps<{ api: any; state: any; hostId: string; maintenanceBusy?: boolean }>();
 const emit = defineEmits<{ busy: [value: boolean] }>();
@@ -11,6 +12,8 @@ const provider = ref<"official" | "gateway" | "gcp" | "custom">("custom");
 const baseUrl = ref("");
 const apiKey = ref("");
 const model = ref("");
+const reasoningSummary = ref<ReasoningSummary | "">("");
+const summaryOptions: Record<ReasoningSummary, string> = { auto: "自动", concise: "简洁", detailed: "详细", none: "关闭" };
 const loading = ref(false);
 const operation = ref("");
 const error = ref("");
@@ -54,6 +57,7 @@ const loginUrl = computed(() => {
 function stopPolling() { clearTimeout(pollTimer); pollTimer = undefined; }
 function applyInformation(value: any, initializeForm = false) {
   information.value = value;
+  reasoningSummary.value = value?.reasoningSummary ?? "";
   if (initializeForm) {
     provider.value = providerChoice(value);
     baseUrl.value = value?.baseUrl || "";
@@ -131,6 +135,23 @@ async function save() {
     if (result.warning) { notice.value = ""; error.value = result.warning; }
   }
 }
+async function saveReasoningSummary() {
+  const value = reasoningSummary.value;
+  if (!value || information.value?.reasoningSummary === undefined || information.value.reasoningSummary === value) return;
+  const result = await run("reasoning-summary", async hostId => {
+    await props.api.hostSettings(hostId).api.rpc("config/batchWrite", {
+      edits: [{ keyPath: "model_reasoning_summary", value, mergeStrategy: "replace" }],
+      filePath: information.value?.configPath || undefined,
+      reloadUserConfig: true,
+    });
+    return props.api.readHostCodexSettings(hostId);
+  });
+  if (result) {
+    applyInformation(result);
+    if (result.reasoningSummary === value) notice.value = "已保存为这台主机的新会话摘要默认值。";
+    else error.value = "已写入用户设置。主机报告的摘要选项不同，请检查配置层是否有覆盖。";
+  }
+}
 function scheduleLoginCheck(hostId: string, loginId: string, token: number) {
   stopPolling();
   if (loginChecks >= 200) {
@@ -204,6 +225,7 @@ watch(() => [props.hostId, props.state.authenticated, props.state.authentication
   apiKey.value = "";
   baseUrl.value = "";
   model.value = "";
+  reasoningSummary.value = "";
   error.value = "";
   notice.value = "";
   operation.value = "";
@@ -267,6 +289,18 @@ onBeforeUnmount(() => { disposed = true; ++generation; stopPolling(); apiKey.val
         <div class="codex-login-actions"><button class="button button-small button-secondary" :disabled="pending" @click="cancelLogin">取消登录</button><button class="button button-small button-secondary" :disabled="pending" @click="refresh(false)">检查登录状态</button></div>
       </div>
     </div>
+    <form v-if="information?.reasoningSummary !== undefined" class="reasoning-summary-form" @submit.prevent="saveReasoningSummary">
+      <label class="form-label">
+        <span>新会话的推理摘要</span>
+        <select v-model="reasoningSummary" class="text-input" :disabled="pending || !!blocked || !!deviceLogin">
+          <option value="" disabled>主机默认</option>
+          <option v-for="(label, value) in summaryOptions" :key="value" :value="value">{{ label }}</option>
+        </select>
+      </label>
+      <button type="submit" class="button button-secondary" :disabled="pending || !!blocked || !!deviceLogin || !reasoningSummary || reasoningSummary === information.reasoningSummary">
+        {{ operation === 'reasoning-summary' ? '保存中…' : '保存摘要设置' }}
+      </button>
+    </form>
     <p v-if="error" class="panel-error" role="alert"><Icon name="AlertCircle" :size="16" />{{ error }}</p>
     <p v-if="notice" class="settings-success" role="status"><Icon name="CheckCircle2" :size="16" />{{ notice }}</p>
     <CodexMemorySettings :api="api" :state="state" :host-id="hostId" :connected="!!information?.connected" :disabled="pending" />
@@ -287,6 +321,9 @@ onBeforeUnmount(() => { disposed = true; ++generation; stopPolling(); apiKey.val
 .codex-provider-form { display:flex; flex-direction:column; gap:17px; }
 .codex-provider-form > .button { align-self:flex-end; }
 .codex-note { color:var(--muted); font-size:11px; line-height:1.8; }
+.reasoning-summary-form { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
+.reasoning-summary-form .form-label { flex: 1 1 150px; margin: 0; }
+.reasoning-summary-form .button { min-height: 38px; }
 .codex-official-account { margin-top:26px; border-top:1px solid var(--border); padding-top:22px; }
 .codex-official-account h4 { margin-bottom:16px; font-size:13px; font-weight:500; }
 .codex-account-row { display:flex; align-items:center; gap:12px; }

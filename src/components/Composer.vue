@@ -107,6 +107,7 @@ let pickerGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const commands = [
   { id: "new", name: "/new", description: "开始新的对话", icon: "SquarePen" },
+  { id: "status", name: "/status", description: "查看上下文、账户额度与当前会话权限", icon: "ListChecks" },
   {
     id: "compact",
     name: "/compact",
@@ -1339,6 +1340,9 @@ defineExpose({ focus: focusInput, getDraft: () => draft.value, setDraft, addCont
         <Icon name="RefreshCw" :size="14" />立即压缩
       </button>
       <p v-if="compactDisabledReason" :id="`${contextMenuId}-reason`" class="context-menu-note">{{ compactDisabledReason }}</p>
+      <button class="context-compact-action" type="button" @click="closeContextMenu(true); emit('command', 'status')">
+        <Icon name="ListChecks" :size="14" />会话状态
+      </button>
     </section>
   </Teleport>
 </template>

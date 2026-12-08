@@ -44,6 +44,7 @@ export const conversationFileCitation: TokenizerAndRendererExtension = {
     link.setAttribute('href', '#');
     link.dataset.conversationCitation = token.path;
     if (token.line) link.dataset.citationLine = String(token.line);
+    if (token.line && token.lastLine > token.line) link.dataset.citationEndLine = String(token.lastLine);
     link.title = token.path;
     const range = token.line ? ':' + token.line + (token.lastLine > token.line ? '–' + token.lastLine : '') : '';
     link.textContent = token.label + range;
@@ -51,10 +52,13 @@ export const conversationFileCitation: TokenizerAndRendererExtension = {
   },
 };
 
-export function conversationFileLocation(anchor: HTMLAnchorElement) {
+export function conversationFileLocation(anchor: HTMLAnchorElement): { path: string; line?: number; endLine?: number } | null {
   const path = anchor.dataset.conversationCitation;
-  if (isAbsoluteHostPath(path) && !path.startsWith('//'))
-    return { path, line: lineNumber(anchor.dataset.citationLine) };
+  if (isAbsoluteHostPath(path) && !path.startsWith('//')) {
+    const line = lineNumber(anchor.dataset.citationLine);
+    const endLine = lineNumber(anchor.dataset.citationEndLine);
+    return { path, line, endLine: line && endLine && endLine > line ? endLine : undefined };
+  }
   const href = anchor.getAttribute('href') || '';
   return fileLinkLocation(href === '#' ? anchor.dataset.filePath || href : href);
 }

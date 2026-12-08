@@ -40,6 +40,7 @@ const props = defineProps<{
   initialTab?: string;
   openPath?: string;
   openLine?: number;
+  openEndLine?: number;
   tmuxTarget?: { sessionId: string; paneId?: string };
   filePreviewTarget?: string;
   filePreviewVisible?: boolean;
@@ -72,15 +73,15 @@ const directory = ref("");
 const directoryInput = ref("");
 const entries = ref<any[]>([]);
 const revealedFile = ref("");
-type EditorTab = { file: any; content: string; original: string; view: "preview" | "source"; conflict: any; saving: boolean; line?: number | null; htmlPreview?: boolean };
+type EditorTab = { file: any; content: string; original: string; view: "preview" | "source"; conflict: any; saving: boolean; line?: number | null; endLine?: number; htmlPreview?: boolean };
 const editorTabs = ref<EditorTab[]>([]);
 const activePath = ref("");
 const activeEditor = computed(() => editorTabs.value.find(entry => entry.file.path === activePath.value));
 const file = computed(() => activeEditor.value?.file || null);
 const content = computed({ get: () => activeEditor.value?.content || "", set: value => { if (activeEditor.value) activeEditor.value.content = value; } });
+const lineCount = computed(() => content.value.split("\n").length);
 const originalContent = computed({ get: () => activeEditor.value?.original || "", set: value => { if (activeEditor.value) activeEditor.value.original = value; } });
 const fileEditor = ref<InstanceType<typeof CodeEditor>>();
-const selectedLine = computed({ get: () => activeEditor.value?.line || null, set: value => { if (activeEditor.value) activeEditor.value.line = value; } });
 const loading = ref(false);
 const openingFile = ref(false);
 const saving = computed({ get: () => !!activeEditor.value?.saving, set: value => { if (activeEditor.value) activeEditor.value.saving = value; } });
@@ -315,7 +316,10 @@ async function readDirectory(path: string, interruptReveal = true) {
       loading.value = false;
   }
 }
-async function openFile(path: string, destination = "files", line?: number, parentDirectory?: Promise<void>, activate = true) {
+async function openFile(path: string, destination = "files", options: {
+  line?: number; endLine?: number; parentDirectory?: Promise<void>; activate?: boolean;
+} = {}) {
+  const { line, endLine, parentDirectory, activate = true } = options;
   if (!path) return;
   path = normalizeHostPath(path);
   ++revealGeneration;
@@ -326,7 +330,7 @@ async function openFile(path: string, destination = "files", line?: number, pare
     if (activate) announceFilePreview(path);
     previewDocument.value = destination === "preview";
     if (destination === "preview") previewInput.value = path;
-    if (line) await focusLine(line);
+    if (line) await focusLine(line, endLine);
     return;
   }
   const existing = editorTabs.value.find(entry => entry.file.path === path);
@@ -336,7 +340,7 @@ async function openFile(path: string, destination = "files", line?: number, pare
     error.value = "";
     activePath.value = path; tab.value = destination; previewDocument.value = destination === "preview";
     if (destination === "preview") previewInput.value = path;
-    if (!existing.file.binary && !/^image\//.test(existing.file.mime)) { if (activate) announceFilePreview(path); if (line) await focusLine(line); return; }
+    if (!existing.file.binary && !/^image\//.test(existing.file.mime)) { if (activate) announceFilePreview(path); if (line) await focusLine(line, endLine); return; }
     if (existing.file.dataUrl || existing.file.dataBase64) { if (activate) announceFilePreview(path); return; }
   }
   if (!existing && editorTabs.value.length >= 16) { error.value = "最多打开 16 个文件，请先关闭一个标签"; return; }
@@ -356,7 +360,7 @@ async function openFile(path: string, destination = "files", line?: number, pare
     if (destination === "preview") previewInput.value = path;
     tab.value = destination;
     if (activate) announceFilePreview(path);
-    if (line) await focusLine(line);
+    if (line) await focusLine(line, endLine);
   } catch (cause: any) {
     if (generation === fileGeneration && scope === fileScope()) {
       // A preview limit or unsupported file must not strand the user in an
@@ -381,16 +385,19 @@ async function openFile(path: string, destination = "files", line?: number, pare
     }
   }
 }
-async function focusLine(line: number) {
-  if (!file.value || file.value.binary || isImage.value) return;
-  selectedLine.value = Math.max(1, Math.min(Math.floor(line), content.value.split("\n").length));
-  if (isMarkdown.value || isCsv.value) fileView.value = "source";
+async function focusLine(line: number, endLine?: number) {
+  const entry = activeEditor.value;
+  if (!entry || entry.file.binary || isImage.value) return;
+  line = Math.max(1, Math.min(Math.floor(line), lineCount.value));
+  if (endLine !== undefined) endLine = Math.max(line, Math.min(Math.floor(endLine), lineCount.value));
+  entry.line = line;
+  entry.endLine = endLine;
+  if (isMarkdown.value || isCsv.value || isJson.value) fileView.value = "source";
   await nextTick();
-  const editor = fileEditor.value;
-  if (!editor) return;
-  editor.focusLine(selectedLine.value);
+  if (activeEditor.value === entry && entry.line === line && entry.endLine === endLine)
+    fileEditor.value?.focusLine(line, endLine);
 }
-async function revealPath(path: string, line?: number) {
+async function revealPath(path: string, line?: number, endLine?: number) {
   const generation = ++revealGeneration;
   const scope = fileScope();
   try {
@@ -412,7 +419,7 @@ async function revealPath(path: string, line?: number) {
       revealedFile.value = path;
       const parent = hostDirname(path);
       const directoryLoad = readDirectory(parent, false);
-      await Promise.all([directoryLoad, openFile(path, "files", line, directoryLoad)]);
+      await Promise.all([directoryLoad, openFile(path, "files", { line, endLine, parentDirectory: directoryLoad })]);
     }
   } catch (cause: any) {
     if (scope === fileScope() && generation === revealGeneration) {
@@ -506,7 +513,7 @@ function closeEditor(path: string) {
     ++fileGeneration; openingFile.value = false;
     activePath.value = editorTabs.value.at(-1)?.file.path || "";
     // Closing a file while the chat is selected must not open another file.
-    if (file.value && officeFileKind(file.value.path) && !file.value.dataBase64) void openFile(activePath.value, tab.value, undefined, undefined, false);
+    if (file.value && officeFileKind(file.value.path) && !file.value.dataBase64) void openFile(activePath.value, tab.value, { activate: false });
   }
   persistDrafts();
   return true;
@@ -682,7 +689,7 @@ watch(
     // Restoration must finish independently of metadata/file reads. A held
     // first link must not make the next link wait for its response.
     void workspaceReady.then(() => {
-      if (current() && !props.openPath && (file.value?.binary || /^image\//.test(file.value?.mime || ""))) void openFile(activePath.value, "files", undefined, undefined, false);
+      if (current() && !props.openPath && (file.value?.binary || /^image\//.test(file.value?.mime || ""))) void openFile(activePath.value, "files", { activate: false });
     });
   }, { immediate: true },
 );
@@ -694,11 +701,12 @@ watch(() => props.state.connected, connected => {
       void readDirectory(directory.value || props.state.projectPath, false);
   });
 });
-watch(() => [props.openPath, props.openLine, fileScope()] as const, ([value, line]) => {
+watch(() => [props.openPath, props.openLine, props.openEndLine, fileScope()] as const, ([value, line, endLine]) => {
   const version = workspaceGeneration;
   const intent = ++revealGeneration;
   if (value) void workspaceReady.then(() => {
-    if (version === workspaceGeneration && intent === revealGeneration && props.openPath === value && props.openLine === line) void revealPath(value, line);
+    if (version === workspaceGeneration && intent === revealGeneration && props.openPath === value &&
+        props.openLine === line && props.openEndLine === endLine) void revealPath(value, line, endLine);
   });
 }, { immediate: true });
 function onWorkspaceHidden() {
@@ -746,7 +754,7 @@ defineExpose({
     if (openingFile.value) loading.value = false;
     openingFile.value = false;
   },
-  activateFile: (path: string, line?: number) => openFile(path, "files", line),
+  activateFile: (path: string) => openFile(path),
   closeEditor,
   closeEditorFromScope,
   closeFile,
@@ -919,16 +927,17 @@ defineExpose({
         />
         <CodeEditor
           v-else-if="isJsonPreview" :key="file.path + ':json-preview'" ref="fileEditor" :model-value="jsonPreviewContent" :path="file.path"
-          :line="selectedLine || undefined" readonly :allow-question="!!state.activeThread?.id"
+          readonly :allow-question="!!state.activeThread?.id"
           @selection="codeSelection"
         />
         <CodeEditor
           v-else :key="file.path" ref="fileEditor" v-model="content" :path="file.path"
-          :line="selectedLine || undefined" :readonly="state.permission === 'read-only' || !!file.encoding && file.encoding !== 'UTF-8'" :allow-question="!!state.activeThread?.id"
+          :line="activeEditor?.line || undefined" :end-line="activeEditor?.endLine"
+          :readonly="state.permission === 'read-only' || !!file.encoding && file.encoding !== 'UTF-8'" :allow-question="!!state.activeThread?.id"
           @save="save" @selection="codeSelection"
         />
         <div class="file-editor-footer">
-          <span>{{ file.encoding && file.encoding !== 'UTF-8' ? file.encoding + ' · 只读 · ' : '' }}{{ isCsv && fileView === 'preview' ? 'CSV 表格预览' : isImage ? '图片预览' : isOffice ? 'Office 只读预览' : (isJsonPreview ? 'JSON 只读预览 · ' : '') + content.split("\n").length + ' 行' }}{{ selectedLine && !isImage && !isOffice ? ' · 定位第 ' + selectedLine + ' 行' : '' }}</span
+          <span>{{ file.encoding && file.encoding !== 'UTF-8' ? file.encoding + ' · 只读 · ' : '' }}{{ isCsv && fileView === 'preview' ? 'CSV 表格预览' : isImage ? '图片预览' : isOffice ? 'Office 只读预览' : (isJsonPreview ? 'JSON 只读预览 · ' : '') + lineCount + ' 行' }}<template v-if="activeEditor?.line && !isImage && !isOffice && !isJsonPreview"> · 定位第 {{ activeEditor.line }}{{ activeEditor.endLine && activeEditor.endLine > activeEditor.line ? '–' + activeEditor.endLine : '' }} 行</template></span
           ><span>{{
             state.permission === "read-only"
               ? "只读"

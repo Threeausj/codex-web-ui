@@ -40,7 +40,7 @@ const props = defineProps<{
   asyncQuestionsDisabled?: boolean
   loadToolOutput?: (item: any) => Promise<string>
 }>()
-const emit = defineEmits<{ fork: [turnId?: string]; openFile: [path: string, line?: number]; error: [message: string] }>()
+const emit = defineEmits<{ fork: [turnId?: string]; openFile: [path: string, line?: number, endLine?: number]; error: [message: string] }>()
 const copied = ref(false)
 const imageViewer = conversationImageViewer()
 const editorOpen = computed(() => props.editSession?.itemId === props.item.id)
@@ -166,7 +166,7 @@ function onLink(event: MouseEvent) {
   const anchor = (event.target as Element).closest<HTMLAnchorElement>('a')
   if (!anchor) return
   const location = conversationFileLocation(anchor);
-  if (location) { event.preventDefault(); emit('openFile', location.path, location.line); }
+  if (location) { event.preventDefault(); emit('openFile', location.path, location.line, location.endLine); }
   else { anchor.setAttribute('target', '_blank'); anchor.setAttribute('rel', 'noopener noreferrer') }
 }
 </script>

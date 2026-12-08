@@ -48,6 +48,31 @@ async function inCenter(element: Locator) {
 const chatTab = (page: Page, title = '已有测试历史') => page.getByRole('tab', { name: title, exact: true });
 const fileTab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
 
+test('native file citations select the complete inclusive range, including when reopening the same file', async ({ page, mock }) => {
+  mock.turns.get('thread-existing')![0].items[1].text = [
+    `:codex-file-citation[两行]{path="${readme}" line_range_start="2" line_range_end="3"}`,
+    `:codex-file-citation[到文件末尾]{path="${readme}" line_range_start="2" line_range_end="90"}`,
+    `[单行](${readme}:1)`,
+  ].join('\n\n');
+  files(mock, { [readme]: '# 示例\n第 2 行\n第 3 行\n第 4 行' });
+  await login(page);
+  await openConversation(page);
+  await page.getByRole('link', { name: '两行:2–3', exact: true }).click();
+  const editor = page.locator('.center-file-preview .code-editor');
+  await expect(editor.getByText('第 2–3 行', { exact: true })).toBeVisible();
+  await expect.poll(() => editor.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe('第 2 行\n第 3 行');
+
+  await chatTab(page).click();
+  await page.getByRole('link', { name: '到文件末尾:2–90', exact: true }).click();
+  await expect(editor.getByText('第 2–4 行', { exact: true })).toBeVisible();
+  await expect.poll(() => editor.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe('第 2 行\n第 3 行\n第 4 行');
+
+  await chatTab(page).click();
+  await page.getByRole('link', { name: '单行', exact: true }).click();
+  await expect(editor.getByText('第 1–1 行', { exact: true })).toBeVisible();
+  await expect.poll(() => editor.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe('# 示例');
+});
+
 test('Windows drive links open files in the center and preserve Chinese paths', async ({ page, mock }) => {
   const directory = 'C:/Users/Test/项目';
   const path = `${directory}/说明.md`;

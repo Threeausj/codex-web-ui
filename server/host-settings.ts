@@ -154,6 +154,8 @@ export function registerHostSettings(app: Express, dependencies: Dependencies) {
       hasApiKey: configuredCredential(activeProvider),
       canReuseGatewayKey: currentProvider === providerId && typeof activeProvider?.auth?.command === 'string' && !!activeProvider.auth.command.trim(),
       model: config.model || '', account: redactSettings(account?.account || null), userAgent: bridge.userAgent,
+      reasoningSummary: !Object.hasOwn(config, 'model_reasoning_summary') ? undefined :
+        ['auto', 'concise', 'detailed', 'none'].includes(config.model_reasoning_summary) ? config.model_reasoning_summary : null,
       connected: true, canChange: !proxy && bridge.maintenanceStatus.canReconnect,
       disabledReason: proxy ? '共享代理进程的配置需要在服务端修改；直接连接后可切换提供方' : bridge.maintenanceStatus.reconnectDisabledReason,
     }

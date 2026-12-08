@@ -32,6 +32,7 @@ import ConversationImageViewer from "./components/ConversationImageViewer.vue";
 import { provideConversationImageViewer } from "./lib/conversation-image-viewer";
 import ApprovalCard from "./components/ApprovalCard.vue";
 import Composer from "./components/Composer.vue";
+const ConversationStatus = defineAsyncComponent(() => import("./components/ConversationStatus.vue"));
 type WorkspaceComponent = typeof import('./components/WorkspacePanel.vue')['default'];
 const WorkspacePanel = shallowRef<WorkspaceComponent>();
 async function loadWorkspacePanel() {
@@ -220,6 +221,8 @@ watch(() => [state.authenticated, state.authenticationGeneration], () => {
   })().catch(() => { /* Current workspace tabs remain usable without the catalog. */ });
 });
 const composer = ref<InstanceType<typeof Composer>>();
+const statusOpen = ref(false);
+watch(() => [state.authenticationGeneration, state.hostId, state.activeThread?.id], () => { statusOpen.value = false; });
 const movingProject = ref<{ thread: any; hostId: string } | null>(null);
 const attachedThreads = ref<{ thread: any; hostId: string } | null>(null);
 watch(() => [state.authenticationGeneration, state.hostId, state.activeThread?.id], () => { attachedThreads.value = null; });
@@ -237,11 +240,13 @@ useMobilePanelBack(() => state.authenticated, [
   { id: 'bookmark-name', visible: () => !!bookmarkNaming.value, close: () => { bookmarkNaming.value = null; } },
   { id: 'image-preview', visible: () => !!conversationImages.image.value, close: () => conversationImages.close() },
   { id: 'settings', visible: () => settingsOpen.value, close: closeSettings },
+  { id: 'conversation-status', visible: () => statusOpen.value, close: () => { statusOpen.value = false; } },
   { id: 'context-usage', visible: () => !!composer.value?.contextMenuOpen, close: () => composer.value?.closeContextMenu(true) },
 ]);
 const workspaceTab = ref("files");
 const workspacePath = ref("");
 const workspaceLine = ref<number>();
+const workspaceEndLine = ref<number>();
 const workspacePathScope = ref("");
 const workspaceScope = () => `${state.hostId}\0${state.projectPath}`;
 const scopedWorkspacePath = computed(() => workspacePathScope.value === workspaceScope() ? workspacePath.value : "");
@@ -249,6 +254,7 @@ const workspace = ref<InstanceType<WorkspaceComponent>>();
 function clearWorkspaceReveal() {
   workspacePath.value = "";
   workspaceLine.value = undefined;
+  workspaceEndLine.value = undefined;
   workspacePathScope.value = "";
 }
 const scroll = ref<HTMLElement>();
@@ -487,6 +493,7 @@ const paletteActions = [
     icon: "SquarePen",
   },
   { id: "compact", name: "压缩上下文", detail: "/compact", icon: "RefreshCw" },
+  { id: "status", name: "会话状态", detail: "/status", icon: "ListChecks" },
   { id: "fork", name: "创建对话分支", detail: "/fork", icon: "GitBranch" },
   {
     id: "terminal",
@@ -876,19 +883,24 @@ function closeSettings() {
   if (settingsPanel.value) settingsPanel.value.close();
   else settingsOpen.value = false;
 }
-function openWorkspace(tab = "files", path = "", line?: number, revealPanel = true) {
+function openWorkspace(tab = "files", path = "", { line, endLine, revealPanel = true }: {
+  line?: number; endLine?: number; revealPanel?: boolean;
+} = {}) {
   sideChat.hide();
   const targetScope = workspaceScope();
-  const samePath = workspaceMounted.value && workspacePathScope.value === targetScope && workspacePath.value === path;
+  const sameReveal = workspaceMounted.value && workspacePathScope.value === targetScope &&
+    workspacePath.value === path && workspaceLine.value === line && workspaceEndLine.value === endLine;
   workspaceTab.value = tab;
   workspaceMounted.value = true;
   if (revealPanel && !workspaceOpen.value) workspaceOpen.value = true;
   else void loadWorkspacePanel();
   workspacePath.value = path;
   workspaceLine.value = line;
+  workspaceEndLine.value = endLine;
   workspacePathScope.value = targetScope;
-  if (path && samePath) void nextTick(() => {
-    if (workspaceScope() === targetScope && workspacePath.value === path) void workspace.value?.revealPath(path, line);
+  if (path && sameReveal) void nextTick(() => {
+    if (workspaceScope() === targetScope && workspacePath.value === path && workspaceLine.value === line &&
+        workspaceEndLine.value === endLine) void workspace.value?.revealPath(path, line, endLine);
   });
   else if (!path) void nextTick(() => workspace.value?.setTab(tab));
 }
@@ -941,14 +953,14 @@ async function returnSideChatParent(hostId: string, id: string) {
       !state.authenticated || state.hostId !== hostId || state.activeThread?.id !== id) return;
   openSideChat();
 }
-async function openSideChatFile(path: string, line?: number) {
+async function openSideChatFile(path: string, line?: number, endLine?: number) {
   const source = sideChat.state.source;
   if (!source) return;
   if (source.hostId !== state.hostId) {
     await selectThread({ hostId: source.hostId, id: source.threadId });
     if (state.hostId !== source.hostId || state.activeThread?.id !== source.threadId) return;
   }
-  openWorkspace('files', path, line, false);
+  openWorkspace('files', path, { line, endLine, revealPanel: false });
 }
 function bookmarkSelection(value: ConversationSelectionSource) {
   const source = selectedSource(value);
@@ -1122,6 +1134,7 @@ async function execute(command: string) {
   else if (command === "presets") openSettings("presets");
   else if (command === "bookmarks") openAllBookmarks();
   else if (command === "side-chat") openSideChat();
+  else if (command === "status") statusOpen.value = true;
   else if (command === "compact") {
     if (state.activeThread && !state.busy) await action(() => api.compact());
     else
@@ -1957,7 +1970,7 @@ watch(() => [state.authenticated, state.loading], () => {
               :answer-async-question="api.answerAsyncQuestion"
               :async-questions-disabled="asyncQuestionsDisabled"
               @fork="fork"
-              @open-file="(path, line) => openWorkspace('files', path, line, false)"
+              @open-file="(path, line, endLine) => openWorkspace('files', path, { line, endLine, revealPanel: false })"
               @error="showError"
               @edit-session-active="messageEditOpen = $event"
               @retain-turns="api.retainHistoryTurns($event.threadId, $event.turnIds, $event.hostId)"
@@ -2059,6 +2072,7 @@ watch(() => [state.authenticated, state.loading], () => {
         :initial-tab="workspaceTab"
         :open-path="scopedWorkspacePath"
         :open-line="scopedWorkspacePath ? workspaceLine : undefined"
+        :open-end-line="scopedWorkspacePath ? workspaceEndLine : undefined"
         :tmux-target="workspaceTmuxTarget?.hostId === state.hostId ? workspaceTmuxTarget : undefined"
         @close="workspaceOpen = false"
         @file-tabs-change="updateFileWorkspace"
@@ -2093,8 +2107,9 @@ watch(() => [state.authenticated, state.loading], () => {
       :api="api"
       :state="state"
       @close="reviewOpen = false"
-      @file="reviewOpen = false; openWorkspace('files', $event.path, $event.line)"
+      @file="reviewOpen = false; openWorkspace('files', $event.path, { line: $event.line })"
     />
+    <ConversationStatus v-if="statusOpen && state.authenticated" :state="state" :permissions="api.currentThreadPermissions()" @close="statusOpen = false" />
     <SettingsPanel
       v-if="settingsOpen" ref="settingsPanel"
       :api="api"

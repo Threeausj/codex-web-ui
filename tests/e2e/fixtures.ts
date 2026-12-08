@@ -199,7 +199,13 @@ export class MockCodex {
             return respond(await native(input.method, input.params));
           } catch (cause: any) { return respond({ error: cause.message, code: cause.code }, 400); }
         }
-        if (operation === "codex-settings") return respond({ provider: "official", baseUrl: "", hasApiKey: false, model: target.config.model, connected: target.runtimeConnected, canChange: target.runtimeConnected && !target.runtimePaused, disabledReason: !target.runtimeConnected ? "请先连接此主机" : null, account: { type: "chatgpt", email: "test@example.invalid", planType: "plus" } });
+        if (operation === "codex-settings") return respond({
+          provider: "official", baseUrl: "", hasApiKey: false, model: target.config.model,
+          connected: target.runtimeConnected, canChange: target.runtimeConnected && !target.runtimePaused,
+          disabledReason: !target.runtimeConnected ? "请先连接此主机" : null,
+          account: { type: "chatgpt", email: "test@example.invalid", planType: "plus" },
+          reasoningSummary: target.config.model_reasoning_summary,
+        });
         return respond({ error: `Unimplemented settings fixture mutation: ${operation}` }, 404);
       }
       const presetRoute = /^\/api\/prompt-presets(?:\/(\d+))?$/.exec(url.pathname);
